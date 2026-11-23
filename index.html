@@ -466,6 +466,24 @@ input:checked+.toggle-slider:before{transform:translateX(20px);background:var(--
 
 
 <!-- ===== LOGIN GATE ===== -->
+
+<!-- 重設密碼（從信件連結回來時顯示） -->
+<div id="pw-reset-gate" style="position:fixed;inset:0;background:#0a0a14;z-index:10000;display:none;align-items:center;justify-content:center;">
+  <div style="background:#12121e;border:1px solid #2a2a3a;border-radius:16px;padding:2.5rem;width:380px;max-width:90vw;">
+    <div style="text-align:center;margin-bottom:1.6rem;">
+      <div style="font-family:'Space Mono',monospace;font-size:22px;font-weight:700;color:#D4AF37;margin-bottom:6px;">設定新密碼</div>
+      <div style="font-size:12px;color:#6b7280;">請輸入新密碼（至少 8 碼）</div>
+    </div>
+    <div id="pw-reset-msg" style="display:none;border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:16px;text-align:center;"></div>
+    <input id="pw-new1" type="password" placeholder="新密碼" autocomplete="new-password"
+      style="width:100%;background:#1c1c28;border:1px solid #2a2a3a;border-radius:8px;padding:10px 14px;color:#e8e8f0;font-size:14px;outline:none;box-sizing:border-box;margin-bottom:12px;font-family:'Noto Sans TC',sans-serif;">
+    <input id="pw-new2" type="password" placeholder="再輸入一次" autocomplete="new-password"
+      style="width:100%;background:#1c1c28;border:1px solid #2a2a3a;border-radius:8px;padding:10px 14px;color:#e8e8f0;font-size:14px;outline:none;box-sizing:border-box;margin-bottom:20px;font-family:'Noto Sans TC',sans-serif;"
+      onkeydown="if(event.key==='Enter')submitNewPassword()">
+    <button onclick="submitNewPassword()" id="pw-reset-btn"
+      style="width:100%;background:linear-gradient(135deg,#B76E79,#D4AF37);color:#fff;border:none;border-radius:8px;padding:12px;font-size:15px;font-weight:700;cursor:pointer;font-family:'Noto Sans TC',sans-serif;">儲存新密碼</button>
+  </div>
+</div>
 <div id="login-gate" style="position:fixed;inset:0;background:#0a0a14;z-index:9999;display:flex;align-items:center;justify-content:center;">
   <div style="background:#12121e;border:1px solid #2a2a3a;border-radius:16px;padding:2.5rem;width:380px;max-width:90vw;">
     <div style="text-align:center;margin-bottom:2rem;">
@@ -495,7 +513,7 @@ input:checked+.toggle-slider:before{transform:translateX(20px);background:var(--
       登入後台
     </button>
     <div style="text-align:center;margin-top:14px;font-size:12px;color:#6b7280;">
-      忘記密碼？請聯絡系統管理員
+      <a href="#" onclick="event.preventDefault();sendPwReset();" id="forgot-link" style="color:#D4AF37;text-decoration:none;">忘記密碼？寄送重設信到信箱</a>
     </div>
   </div>
 </div>
@@ -5791,12 +5809,6 @@ async function doLogin() {
   btn.style.opacity = '0.7';
   btn.disabled = true;
 
-  // 先嘗試備用本機密碼（最優先）
-  if(pass === atob('aWlsdWNreTIwMjQ=')) {
-    loginSuccess(email);
-    btn.textContent = '登入後台'; btn.style.opacity = '1'; btn.disabled = false;
-    return;
-  }
 
   // 嘗試 Supabase Auth
   try {
@@ -9353,6 +9365,95 @@ function renderPosCatTabs() {
     mainCats.map(c=>'<button class="tab '+(posCatFilter===c.name?'active':'')+'" onclick="setPosFilter(\''+c.name+'\',this)" style="white-space:nowrap;font-size:13px">'+(c.emoji||'')+(c.name.length>10?c.name.slice(0,10)+'…':c.name)+'</button>').join('');
 }
 
+
+
+// ===================== 忘記密碼：Email 重設 =====================
+function showLoginInfo(msg) {
+  const el = document.getElementById('login-error'); if(!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  el.style.background = 'rgba(0,229,160,0.1)'; el.style.borderColor = '#00e5a0'; el.style.color = '#00e5a0';
+}
+async function sendPwReset() {
+  const email = (document.getElementById('login-email')?.value || '').trim();
+  if(!email) { showLoginError('請先在上方填寫電子信箱'); return; }
+  const link = document.getElementById('forgot-link');
+  if(link) { link.style.pointerEvents = 'none'; link.textContent = '寄送中...'; }
+  try {
+    const redirect = location.origin + location.pathname;
+    const res = await fetch(SUPABASE_URL + '/auth/v1/recover?redirect_to=' + encodeURIComponent(redirect), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY },
+      body: JSON.stringify({ email })
+    });
+    if(res.status === 429) showLoginError('寄送太頻繁，請稍候幾分鐘再試');
+    else if(!res.ok) { console.error('recover:', res.status, await res.text()); showLoginError('寄送失敗，請稍後再試'); }
+    else showLoginInfo('若此信箱是後台帳號，重設信已寄出，請到信箱點連結（也看一下垃圾郵件）');
+  } catch(e) {
+    showLoginError('網路連線失敗，請確認網路後重試');
+  }
+  if(link) { setTimeout(() => { link.style.pointerEvents = ''; link.textContent = '忘記密碼？寄送重設信到信箱'; }, 30000); }
+}
+let _recoveryToken = null;
+function checkRecoveryLink() {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if(h.get('type') === 'recovery' && h.get('access_token')) {
+    _recoveryToken = h.get('access_token');
+    history.replaceState(null, '', location.pathname + location.search);
+    const g = document.getElementById('pw-reset-gate'); if(g) g.style.display = 'flex';
+    return true;
+  }
+  if(h.get('error_description')) {
+    history.replaceState(null, '', location.pathname + location.search);
+    setTimeout(() => showLoginError('重設連結已失效，請重新寄送一次'), 300);
+  }
+  return false;
+}
+function pwResetMsg(msg, ok) {
+  const el = document.getElementById('pw-reset-msg'); if(!el) return;
+  el.textContent = msg; el.style.display = 'block';
+  el.style.background = ok ? 'rgba(0,229,160,0.1)' : 'rgba(239,68,68,0.1)';
+  el.style.border = '1px solid ' + (ok ? '#00e5a0' : '#ef4444');
+  el.style.color = ok ? '#00e5a0' : '#ef4444';
+}
+async function submitNewPassword() {
+  const p1 = document.getElementById('pw-new1').value;
+  const p2 = document.getElementById('pw-new2').value;
+  if(p1.length < 8) { pwResetMsg('密碼至少要 8 碼'); return; }
+  if(p1 !== p2) { pwResetMsg('兩次輸入的密碼不一樣'); return; }
+  const btn = document.getElementById('pw-reset-btn');
+  btn.disabled = true; btn.textContent = '儲存中...';
+  try {
+    const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + _recoveryToken },
+      body: JSON.stringify({ password: p1 })
+    });
+    if(!res.ok) {
+      console.error('update password:', res.status, await res.text());
+      pwResetMsg(res.status === 401 ? '連結已過期，請回登入頁重新寄送' : '儲存失敗，請稍後再試');
+      btn.disabled = false; btn.textContent = '儲存新密碼';
+      return;
+    }
+    pwResetMsg('新密碼已設定 ✅ 請用新密碼登入', true);
+    _recoveryToken = null;
+    setTimeout(() => {
+      document.getElementById('pw-reset-gate').style.display = 'none';
+      const pass = document.getElementById('login-pass'); if(pass) { pass.value = ''; pass.focus(); }
+    }, 1500);
+  } catch(e) {
+    pwResetMsg('網路連線失敗，請確認網路後重試');
+    btn.disabled = false; btn.textContent = '儲存新密碼';
+  }
+}
+document.addEventListener('DOMContentLoaded', function() {
+  try {
+    if(checkRecoveryLink()) {
+      sessionStorage.removeItem('ila_session');
+      const lg = document.getElementById('login-gate'); if(lg) lg.style.display = 'flex';
+    }
+  } catch(e) { console.warn('checkRecoveryLink:', e); }
+});
 
 function showLoginError(msg) {
   const el = document.getElementById('login-error');
